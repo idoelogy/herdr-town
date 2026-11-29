@@ -1,0 +1,88 @@
+{
+  "id": "root",
+  "type": "column",
+  "titlebar": "none",
+  "traffic_lights": [14, 13],
+  "theme": "herdr-town",
+  "ui_font": "Geist",
+  "background": "canvas",
+  "terminal_padding": [12, 10],
+  "preview": "layouts/herdr-town.svg",
+  "children": [
+    {
+      "id": "top",
+      "type": "block",
+      "size": { "px": 40 },
+      "window_drag": true,
+      "content": { "mod": "herdr-town", "props": { "role": "top" } }
+    },
+    {
+      "id": "body",
+      "type": "row",
+      "divider": { "width": 1, "color": "border" },
+      "children": [
+        {
+          "id": "town",
+          "type": "block",
+          "size": { "weight": 3 },
+          "min": 360,
+          "content": { "mod": "herdr-town", "props": { "role": "town" } }
+        },
+        {
+          "id": "call",
+          "type": "column",
+          "size": { "weight": 1.5 },
+          "min": 380,
+          "padding": 10,
+          "gap": 8,
+          "background": "canvas",
+          "resizable": false,
+          "children": [
+            {
+              "id": "call-head",
+              "type": "block",
+              "size": { "px": 40 },
+              "content": { "mod": "herdr-town", "props": { "role": "call" } }
+            },
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "gap": 8,
+                  "radius": 14,
+                  "background": "background",
+                  "lone": true,
+                  "border": { "width": 1, "color": "border" },
+                  "focus": { "width": 2, "color": "accent" },
+                  "header": {
+                    "content": { "mod": "pane" },
+                    "height": 30,
+                    "position": "top",
+                    "reveal": "always"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "people",
+          "type": "block",
+          "size": { "px": 280 },
+          "min": 240,
+          "max": 420,
+          "content": { "mod": "herdr-town", "props": { "role": "people" } }
+        }
+      ]
+    },
+    {
+      "id": "bar",
+      "type": "block",
+      "size": { "px": 64 },
+      "window_drag": true,
+      "content": { "mod": "herdr-town", "props": { "role": "bar" } }
+    }
+  ]
+}
