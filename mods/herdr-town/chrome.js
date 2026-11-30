@@ -7,6 +7,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
   agents,
+  terminals,
   panes,
   spaces,
   theme,
@@ -20,6 +21,7 @@ import {
   window as appWindow,
 } from "herdr";
 import { ICONS, STATUS, face, agentLooks, myLooks, myName, myPresence, own, shown, talkTo, townCmd, appZoom } from "./kit.js";
+import { withHelpers } from "./npcs.js";
 
 // ---- shared helpers ------------------------------------------------------
 
@@ -220,10 +222,15 @@ export function byUrgency(list) {
   return [...list].sort((a, b) => (RANK[a.status] ?? 4) - (RANK[b.status] ?? 4) || b.seq - a.seq);
 }
 
+/** Helpers (sub-agents) that are stuck: they need you as much as a stuck agent does. */
+function stuckHelpers(list) {
+  return withHelpers(list, terminals()).filter((a) => a.helper && a.status === "blocked").length;
+}
+
 function counts() {
   const list = agents();
   const n = (s) => list.filter((a) => a.status === s).length;
-  return { all: list.length, working: n("working"), blocked: n("blocked"), done: n("done"), idle: n("idle") };
+  return { all: list.length, working: n("working"), blocked: n("blocked") + stuckHelpers(list), done: n("done"), idle: n("idle") };
 }
 
 /** "dawn" | "day" | "dusk" | "night": the local hour, unless herdr-town.daylight pins it. */
@@ -290,7 +297,7 @@ export class Top {
     const space = spaces().find((s) => s.active);
     const tab = space?.tabs.find((x) => x.active);
     const mac = w?.platform === "macos";
-    const blocked = list.filter((a) => a.status === "blocked").length;
+    const blocked = list.filter((a) => a.status === "blocked").length + stuckHelpers(list);
     const badge = blocked ? String(blocked) : null;
     if (badge !== this.badge && !checking()) {
       this.badge = badge;

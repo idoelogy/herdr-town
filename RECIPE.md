@@ -44,12 +44,15 @@ Top to bottom, left to right (sizes at zoom 1):
   - **People** (280 px, 240–420): tabs People | Activity. People lists you,
     then Needs you / Just finished / Working / Idle groups (face, status dot,
     name, "status · space › tab"); hovering a row shows Locate and Talk.
+    Under an agent that started others, a strip of small pills names its team
+    (status dot + name; a click walks you there); a stuck helper is also a row
+    of its own under Needs you ("↳ review · needs you · helping Claude Code").
     Activity lists status changes ("Codex needs you · api-server › tests",
-    relative time).
+    relative time) and the hand-offs between a lead and its team.
 - **Bottom bar** (64 px, drags the window): on the left you (face with presence
   dot, name, presence with a chevron); in the middle Town, Reactions, Minimap,
   **New agent** (primary), New room, the desk panel and People toggles; on the
-  right chips "N need you" (pulsing), "N done", "N working", a daylight toggle
+  right chips "N need you" (pulsing; stuck helpers count), "N done", "N working", a daylight toggle
   and Leave the town. On Linux and Windows it also draws minimize, maximize and
   close.
 
@@ -76,7 +79,19 @@ blocked `#ff6b81`, done `#3ddc97`, idle `#8f95c2`. UI font Geist.
   of their own): smaller people (0.74×) standing 1–4 tiles from their parent,
   following it when it moves; error/blocked raise a hand, done shows as idle.
   Their tags show only when they need you or you are near ("↳ name"). Up to 6
-  per parent, 24 in town, 3 levels deep. Not in the activity feed.
+  per parent, 24 in town, 3 levels deep.
+- **Teams and letters**: whoever started someone is its lead (a helper's
+  parent; for an agent with a desk of its own, its terminal's parent, when
+  that one is in town). What passes between them is read from status changes
+  and drawn as a small letter gliding from one to the other (520–1500 ms by
+  distance, a little bob, then a fade): a new arrival or a new turn (idle or
+  done → working) is a task going out from the lead (white letter, indigo
+  seal; several at once leave 150 ms apart); the end of a turn (working →
+  idle or done) is a report coming back (green letter with a check); blocked
+  is a call for help (red letter with a "!"), and the helper raises a hand. A
+  blocked one that starts working again sends nothing (someone answered it).
+  Each hand-off is also a line in the activity feed ("scout reported back to
+  Claude Code"). At most 16 letters in the air.
 - **You**: arrows or WASD walk (Shift runs), click walks there by pathfinding,
   walk frames per step. A click on a desk walks up and talks; a click on a room
   banner selects the space and walks to its door. Standing in a desk pod
@@ -136,7 +151,7 @@ blocked `#ff6b81`, done `#3ddc97`, idle `#8f95c2`. UI font Geist.
 - **Programs it runs**: `id -F` once (your name; falls back to the home folder's
   name where it doesn't exist) and `hc read <agent> --lines 30` for the HUD
   cards. It reads its own `sprites/` folder once at start. No network.
-- Art: 145 original rect-only pixel SVGs in `sprites/` (16 sprite px = 1 tile,
+- Art: 148 original rect-only pixel SVGs in `sprites/` (16 sprite px = 1 tile,
   ink outline `#231d33`, light from top left) and 33 stroke icons in `icons/`.
 
 ## Watch out
@@ -159,6 +174,12 @@ blocked `#ff6b81`, done `#3ddc97`, idle `#8f95c2`. UI font Geist.
   render; test the roles with a harness that renders them.
 - Claude Code's own built-in sub-agents run inside its process and are not
   terminals: they don't appear. Only `hc run` children do.
+- A mod sees statuses, not what agents send each other (`hc send`, the notes
+  herdr-core passes to a parent). The letters are drawn from status changes;
+  don't present them as the messages themselves. Nothing flies on the first
+  look at the town: only changes seen after it are news.
+- A status change of an agent that has a lead is one feed line (the hand-off),
+  not two (the hand-off and the bare status change).
 - The world is planned again from spaces and tabs whenever they change; wait
   for the new plan before placing agents in it (a render with the old world
   and the new list puts people in the wrong rooms).
@@ -181,5 +202,7 @@ blocked `#ff6b81`, done `#3ddc97`, idle `#8f95c2`. UI font Geist.
 - Dragging the map moves the camera without moving you; C brings it back.
 - At app zoom 1.5 a click walks to the tile under the pointer.
 - An agent's `hc run` child appears next to it as a smaller person and goes
-  when it ends.
+  when it ends. A letter flies from the lead to it when it starts, back when
+  it finishes, and a red one when it is stuck; the People list shows it under
+  its lead and the "need you" count goes up while it is stuck.
 - Night (or the arcade) turns on lamps, lit windows and fireflies.

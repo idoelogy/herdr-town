@@ -97,6 +97,28 @@ export function withHelpers(list, all) {
   return out;
 }
 
+/**
+ * Who answers to whom among `people` (withHelpers' result): `lead` maps an
+ * address to the address that started it, `size` a lead to how many it started.
+ * Helpers carry their parent; an agent with a desk of its own (a kept child, or
+ * one a lead started straight into a tab) is looked up in `all` (terminals()).
+ * Only leads that are in town count.
+ */
+export function teams(people, all) {
+  const here = new Set(people.map((a) => a.address));
+  const parentOf = new Map();
+  if (Array.isArray(all)) for (const k of all) if (k?.parent) parentOf.set(k.address, k.parent);
+  const lead = new Map();
+  const size = new Map();
+  for (const a of people) {
+    const p = a.helper ? a.parent : parentOf.get(a.address);
+    if (!p || p === a.address || !here.has(p)) continue;
+    lead.set(a.address, p);
+    size.set(p, (size.get(p) ?? 0) + 1);
+  }
+  return { lead, size };
+}
+
 /** Walkable tiles reachable from `base` within `reach` steps, nearest first (base itself left out). */
 function around(world, base, reach) {
   const out = [];

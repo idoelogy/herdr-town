@@ -40,7 +40,7 @@ import { spaces, agents, terminals, panes, run, openOverlay, shared, setShared, 
 import * as fs from "fs/promises";
 import { P, STATUS, SPRITES, EMOTES, EMOTE_MS, avatar, agentLooks, myLooks, myName, myPresence, talkTo, statusWord, shown, hash, appZoom } from "./kit.js";
 import { plan, planKey, walkable, route, nearest, beside, placeOf, timeOfDay, GROUND } from "./world.js";
-import { syncNpcs, resetNpcs, podSeats, withHelpers } from "./npcs.js";
+import { syncNpcs, resetNpcs, podSeats, withHelpers, teams } from "./npcs.js";
 import { walkNpc, stepNpcs, NPC_MS } from "./life.js";
 import { ambience } from "./ambient.js";
 import { WORLDS, SPR, GroundLayer, groundProps, sameProps, drawItem, drawLabel, spriteFor } from "./layers.js";
@@ -61,6 +61,13 @@ const DRAG_PX = 6;
 /** The camera's motion while you drag or scroll the map, and when it glides back to you. */
 const PAN_MOTION = { duration: 70, easing: "linear" };
 const HOME_MOTION = { duration: 380, easing: "ease-out" };
+// letters between a lead and the ones it started (handoffs)
+const COURIER_TILE_MS = 260; // per tile of distance
+const COURIER_MIN = 780;
+const COURIER_MAX = 1800;
+const COURIER_FADE = 220;
+const COURIER_GAP = 150; // between letters sent in the same moment
+const MAX_COURIERS = 16;
 const GOLD = "#ffd76a";
 const ACCENT = "#7c83f7";
 const DIRS = { up: "up", down: "down", left: "left", right: "right", w: "up", s: "down", a: "left", d: "right" };
@@ -96,11 +103,12 @@ function agentName(a) {
 }
 
 /** What an npc is drawn as, from its agent (the previous object is reused while nothing changed). */
-function agentInfo(a, prev) {
+function agentInfo(a, prev, lead = null, team = 0) {
   const name = agentName(a);
   const shirt = a.program?.tile ?? a.program?.color ?? "";
-  if (prev && prev.status === a.status && prev.name === name && prev.shirt === shirt && prev.space === a.space_name && prev.tab === a.tab_name) return prev;
-  return { name, shirt, look: agentLooks(a), status: a.status, space: a.space_name, tab: a.tab_name, helper: Boolean(a.helper), parent: a.parent ?? null };
+  if (prev && prev.status === a.status && prev.name === name && prev.shirt === shirt && prev.space === a.space_name && prev.tab === a.tab_name && prev.lead === lead && prev.team === team) return prev;
+  // lead: the address that started this one (a helper's parent, or the agent that gave this one a desk); team: how many it started itself
+  return { name, shirt, look: agentLooks(a), status: a.status, space: a.space_name, tab: a.tab_name, helper: Boolean(a.helper), parent: a.parent ?? null, lead, team };
 }
 
 function daylightMode() {
@@ -145,6 +153,9 @@ export default class Town {
     this.nextIdx = 0;
     this.emote = null; // { e, at, phase }
     this.synced = false;
+    this.couriers = []; // letters in flight: { id, kind, fx, fy, tx, ty (tiles), ms, phase }
+    this.courierSeq = 0;
+    this.team = { lead: new Map(), size: new Map() };
     this.npcWalking = false;
     this.npcToken = 0;
     this.tod = timeOfDay(daylightMode());
@@ -313,6 +324,8 @@ export default class Town {
           me: this.me,
           walking: this.npcWalking,
           count: this.lastCount,
+          letters: this.couriers.map((c) => ({ kind: c.kind, phase: c.phase })),
+          teams: [...this.team.size].map(([lead, n]) => ({ lead, n })),
           renderMs: this.renderMs,
           npcs: [...this.npcs.values()].map((n) => ({ a: n.address, st: n.status, x: n.x, y: n.y, dir: n.dir, seated: n.seated, pose: n.pose, spot: n.spot, moving: n.moving, left: n.path.length, gone: n.gone, fade: n.fade })),
           feed: shared("herdr-town.feed"),
@@ -526,6 +539,8 @@ export default class Town {
   syncAgents(_cx, w, list) {
     const now = Date.now();
     let walks = false;
+    const joined = [];
+    const left = [];
     const changes = syncNpcs(
       this.npcs,
       w,
@@ -536,25 +551,103 @@ export default class Town {
       },
       {
         added: (npc) => {
-          if (this.synced) this.fadeIn(npc);
+          if (!this.synced) return;
+          this.fadeIn(npc);
+          joined.push(npc.address);
         },
-        removed: (npc) => this.fadeOut(npc),
+        removed: (npc) => {
+          left.push(npc);
+          return this.fadeOut(npc);
+        },
         back: (npc) => {
           npc.fade = 1;
         },
       },
     );
     // what each agent looks like now (one that leaves keeps its last look to fade out with)
+    const team = (this.team = teams(list, terminals()));
     for (const a of list) {
       const npc = this.npcs.get(a.address);
-      if (npc) npc.info = agentInfo(a, npc.info);
+      if (npc) npc.info = agentInfo(a, npc.info, team.lead.get(a.address) ?? null, team.size.get(a.address) ?? 0);
     }
     if (walks) this.defer((cx) => this.startNpcMover(cx));
     if (!this.synced) {
       this.synced = true;
       return;
     }
-    if (changes.length) this.recordFeed(changes, list, now);
+    const news = this.handoffs(changes, joined, left, team);
+    if (changes.length || news.length) this.recordFeed(changes, list, now, news);
+  }
+
+  /**
+   * What passed between a lead and the ones it started (its helpers, and agents
+   * it gave a desk of their own), read from what changed: a newcomer or a new
+   * turn is a task going out, the end of a turn a report coming back, a stuck
+   * one a call for help. Each becomes a letter flying across the map; the ones
+   * returned also go to the activity feed. The town sees statuses, not the
+   * messages themselves.
+   */
+  handoffs(changes, joined, left, team) {
+    const news = [];
+    let out = 0;
+    for (const address of joined) {
+      const lead = team.lead.get(address);
+      if (!lead) continue;
+      this.courier(lead, address, "task", out++ * COURIER_GAP);
+      news.push({ address, lead, kind: "joined" });
+    }
+    for (const c of changes) {
+      const lead = team.lead.get(c.address);
+      if (!lead || !c.from || c.from === c.to) continue;
+      if (c.to === "blocked") {
+        this.courier(c.address, lead, "stuck");
+        news.push({ address: c.address, lead, kind: "stuck" });
+      } else if (c.to === "working" && c.from !== "blocked") {
+        // a new turn: the lead sent it on (an answered question isn't the lead's doing)
+        this.courier(lead, c.address, "task", out++ * COURIER_GAP);
+        news.push({ address: c.address, lead, kind: "task" });
+      } else if (c.from === "working") {
+        this.courier(c.address, lead, "report");
+        news.push({ address: c.address, lead, kind: "report" });
+      }
+    }
+    // one that left while still at work: its exit reaches the lead too
+    for (const npc of left) {
+      const lead = npc.info?.lead;
+      if (lead && npc.status === "working") this.courier(npc.address, lead, "report");
+    }
+    return news;
+  }
+
+  /**
+   * A letter from one person in town to another: it waits `wait` ms, shows at
+   * `from` for a frame, glides to `to` and fades. False when either isn't in town.
+   */
+  courier(from, to, kind, wait = 0) {
+    const a = this.npcs.get(from);
+    const b = this.npcs.get(to);
+    if (!a || !b || b.gone) return false;
+    const fx = a.x + 0.5;
+    const fy = a.y + 0.2;
+    const tx = b.x + 0.5;
+    const ty = b.y + 0.2;
+    const ms = Math.round(Math.max(COURIER_MIN, Math.min(COURIER_MAX, Math.hypot(tx - fx, ty - fy) * COURIER_TILE_MS)));
+    const c = { id: ++this.courierSeq, kind, fx, fy, tx, ty, ms, phase: wait > 0 ? -1 : 0 };
+    this.couriers.push(c);
+    if (this.couriers.length > MAX_COURIERS) this.couriers.splice(0, this.couriers.length - MAX_COURIERS);
+    const step = (at, phase) =>
+      this.later(null, at, (cx) => {
+        const i = this.couriers.indexOf(c);
+        if (i < 0) return;
+        if (phase === null) this.couriers.splice(i, 1);
+        else c.phase = phase;
+        cx.notify();
+      });
+    if (wait > 0) step(wait, 0);
+    step(wait + 40, 1);
+    step(wait + 40 + ms + 260, 2);
+    step(wait + 40 + ms + 260 + COURIER_FADE + 60, null);
+    return true;
   }
 
   /** A newcomer: drawn transparent for one frame, then faded in. */
@@ -604,19 +697,28 @@ export default class Town {
    * just after this render. Each entry is captured now; a change another copy
    * of the town already wrote (same agent, from, to, within 5 s) isn't repeated.
    */
-  recordFeed(changes, list, now) {
+  recordFeed(changes, list, now, news = []) {
     const by = new Map(list.map((a) => [a.address, a]));
     const entries = [];
+    // what passed between a lead and its team says more than the bare status change
+    const teamed = new Set(news.map((n) => n.address));
     for (const c of changes) {
       const a = by.get(c.address);
-      if (!a || a.helper || !c.from || c.from === c.to) continue;
+      if (!a || a.helper || teamed.has(a.address) || !c.from || c.from === c.to) continue;
       entries.push({ at: now, address: a.address, name: agentName(a), space: a.space_name, tab: a.tab_name, from: c.from, to: c.to });
+    }
+    for (const n of news) {
+      const a = by.get(n.address);
+      const lead = by.get(n.lead);
+      if (!a || !lead) continue;
+      const to = n.kind === "stuck" ? "blocked" : n.kind === "report" ? "done" : "working";
+      entries.push({ at: now, address: a.address, name: agentName(a), space: a.space_name, tab: a.tab_name, from: null, to, kind: n.kind, lead: agentName(lead) });
     }
     if (!entries.length) return;
     this.defer(() => {
       const old = shared("herdr-town.feed");
       const feed = Array.isArray(old) ? old.filter((e) => e && typeof e === "object") : [];
-      const fresh = entries.filter((e) => !feed.some((f) => f.address === e.address && f.from === e.from && f.to === e.to && Math.abs((Number(f.at) || 0) - e.at) < 5000));
+      const fresh = entries.filter((e) => !feed.some((f) => f.address === e.address && f.from === e.from && f.to === e.to && (f.kind ?? null) === (e.kind ?? null) && Math.abs((Number(f.at) || 0) - e.at) < 5000));
       if (!fresh.length) return;
       setShared("herdr-town.feed", [...fresh.reverse(), ...feed].slice(0, 40));
     });
@@ -1265,6 +1367,7 @@ export default class Town {
       if (!npc.info || !vis(npc.x - 1, npc.y - 2, 3, 4)) continue;
       this.npc(ctx, npc, npc.gone ? null : ctx.byAddr.get(npc.address));
     }
+    this.drawCouriers(ctx);
     this.drawMe(ctx, cx);
     // the hour's light and the small living things
     ambience(ctx, tod);
@@ -1398,7 +1501,8 @@ export default class Town {
       );
       return;
     }
-    const here = ctx.list.filter((x) => x.tab === pod.tab);
+    // helpers stand around the desk: they take no seat here
+    const here = ctx.list.filter((x) => x.tab === pod.tab && !x.helper);
     const seats = podSeats(pod, here.length);
     const desk = pod.desk;
     const chair = this.sprite("chair");
@@ -1458,6 +1562,51 @@ export default class Town {
             .child(pod.name ?? ""),
         ),
     );
+  }
+
+  /** The letters in flight between a lead and the ones it started (handoffs()). */
+  drawCouriers(ctx) {
+    const T = ctx.T;
+    const s = Math.max(12, Math.round(T * 0.62));
+    const h = Math.round(s * 0.8);
+    for (const c of this.couriers) {
+      if (c.phase < 0) continue;
+      const at = c.phase === 0 ? { x: c.fx, y: c.fy } : { x: c.tx, y: c.ty };
+      const move = { duration: c.ms, easing: "ease-in-out" };
+      const name = this.sprite(`letter-${c.kind}`);
+      const art = name
+        ? image(`${SPRITES}/${name}.svg`).w(s).h(h)
+        : div()
+            .w(s)
+            .h(h)
+            .rounded(2)
+            .border(1)
+            .border_color(P.ink)
+            .bg(c.kind === "stuck" ? STATUS.blocked : c.kind === "report" ? STATUS.done : P.white);
+      ctx.tags.push(
+        div()
+          .id(`cour-${c.id}`)
+          .absolute()
+          .left(at.x * T - s / 2)
+          .top(at.y * T - h / 2)
+          .w(s)
+          .h(h)
+          .opacity(c.phase === 2 ? 0 : 1)
+          .transition("left", move)
+          .transition("top", move)
+          .transition("opacity", { duration: COURIER_FADE, easing: "ease-out" })
+          .child(
+            div()
+              .id(`cour-in-${c.id}`)
+              .relative()
+              .w(s)
+              .h(h)
+              .loop("top", { from: 0, to: -Math.max(2, T * 0.14), period: 360, easing: "ease-in-out" })
+              .child(art),
+          ),
+      );
+      ctx.extra += 2;
+    }
   }
 
   /** Where an npc's avatar box goes: { left, top, aw, ah (px), z (tiles) }. */
@@ -1533,7 +1682,11 @@ export default class Town {
     if (a) {
       el = el
         .cursor_pointer()
-        .tooltip(info.helper ? `${info.name} · ${statusWord(st)} · helper of ${this.npcs.get(info.parent)?.info?.name ?? info.parent} · click to peek` : `${info.name} · ${statusWord(st)} · ${info.space} › ${info.tab}`)
+        .tooltip(
+          info.helper
+            ? `${info.name} · ${statusWord(st)} · helper of ${this.npcs.get(info.parent)?.info?.name ?? info.parent} · click to peek`
+            : `${info.name} · ${statusWord(st)} · ${info.space} › ${info.tab}${info.lead ? ` · started by ${this.npcs.get(info.lead)?.info?.name ?? info.lead}` : ""}${info.team ? ` · leads ${info.team}` : ""}`,
+        )
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => {
           this.handle.focus();

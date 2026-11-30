@@ -39,6 +39,27 @@ stand around its desk as smaller people and follow it when it moves. Above, the
 agent at *auth* has three: *scout* and *tester* are busy, *review* is waiting for
 you.
 
+## Agents that manage agents
+
+One agent can run a whole team: start helpers, hand each a task, wait for their
+reports and step in when one is stuck. The town shows that as it happens. A
+letter flies from the lead to each helper it sends off, a green one flies back
+when a helper reports, and a red one when a helper gets stuck (it raises a hand
+too, and counts as needing you). The People list shows every team under its
+lead, and the Activity tab logs each hand-off. Helpers can have helpers of
+their own, three levels deep.
+
+<p align="center">
+  <img src="media/delegation.gif" alt="A lead agent at its desk starts three helpers: letters fly from the lead to each helper, a green letter comes back when one reports, a red one when a helper gets stuck and raises a hand" width="100%">
+</p>
+
+<p align="center">
+  <img src="media/team.png" alt="The People list with a stuck helper under Needs you and the team as small pills under its lead; the bottom bar counts four who need you" width="100%">
+</p>
+
+The letters are drawn from what the town can see, the helpers' status changes.
+It does not read what agents send each other.
+
 ## Walk up and talk
 
 Arrow keys or WASD walk, a click walks there. Stand at a desk and the desk
@@ -150,7 +171,7 @@ next to it to set yourself available, focusing or away.
 
 ## Made with
 
-Herdr mods are small JavaScript programs that describe native GPU UI. All 145
+Herdr mods are small JavaScript programs that describe native GPU UI. All 148
 sprites are original pixel art, drawn as plain SVG rectangles. `RECIPE.md`
 describes the whole layout, so you (or your agent) can rebuild it or bend it
 into something else.

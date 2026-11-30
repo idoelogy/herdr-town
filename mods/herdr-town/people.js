@@ -7,9 +7,10 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, theme, shared, setAgentOrder, window as appWindow } from "herdr";
+import { agents, terminals, theme, shared, setAgentOrder, window as appWindow } from "herdr";
 import { face, agentLooks, looks, myLooks, myName, myPresence, STATUS, statusWord } from "./kit.js";
 import { icon, alpha, byUrgency, focusTown, locate, talkToAgent, openWardrobe } from "./chrome.js";
+import { withHelpers, teams } from "./npcs.js";
 
 const GROUPS = [
   ["blocked", "Needs you"],
@@ -39,6 +40,16 @@ function ago(at, now) {
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`;
   if (s < 86400) return `${Math.round(s / 3600)}h`;
   return `${Math.round(s / 86400)}d`;
+}
+
+/** An activity line: what passed between a lead and its team, else the status change. */
+function line(it) {
+  if (it.lead && it.kind === "joined") return `started helping ${it.lead}`;
+  if (it.lead && it.kind === "task") return `got a task from ${it.lead}`;
+  if (it.lead && it.kind === "report") return `reported back to ${it.lead}`;
+  if (it.lead && it.kind === "stuck") return `needs you · helping ${it.lead}`;
+  const { from, to } = it;
+  return verb(from, to);
 }
 
 function verb(from, to) {
@@ -192,14 +203,60 @@ export default class People {
       );
   }
 
+  /** The ones an agent started, as small pills under its row (a click walks you there). */
+  teamStrip(t, a, kids) {
+    return h_flex()
+      .id(`pp-team-${a.address}`)
+      .w_full()
+      .pl(52)
+      .pr(8)
+      .pb(6)
+      .gap(4)
+      .flex_wrap()
+      .children(
+        kids.map((k) => {
+          const name = k.helper ? k.name : k.program?.name ?? k.app ?? "Agent";
+          return h_flex()
+            .id(`pp-kid-${k.address}`)
+            .flex_none()
+            .h(20)
+            .px(7)
+            .gap(5)
+            .items_center()
+            .rounded(10)
+            .bg(t.surface)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .tooltip(`${name} · ${statusWord(k.status)} · walk there`)
+            .on_click((_e, cx) => {
+              locate(k);
+              cx.notify();
+            })
+            .child(div().flex_none().size(6).rounded(3).bg(STATUS[k.status] ?? STATUS.idle))
+            .child(div().text_size(10.5).text_color(k.status === "blocked" ? t.blocked : t.muted).child(name));
+        }),
+      );
+  }
+
   people(t, list) {
     const pres = myPresence();
     const sections = [];
     const ordered = [];
+    // teams: who each agent started (helpers, and agents with a desk of their own)
+    const all = terminals();
+    const everyone = withHelpers(list, all);
+    const team = teams(everyone, all);
+    const kidsOf = (a) => (team.size.get(a.address) ? everyone.filter((k) => team.lead.get(k.address) === a.address) : []);
+    const leadName = (k) => {
+      const l = everyone.find((x) => x.address === team.lead.get(k.address));
+      return l ? (l.helper ? l.name : l.program?.name ?? l.app ?? "Agent") : "an agent";
+    };
     for (const [st, label] of GROUPS) {
-      const group = byUrgency(list.filter((a) => a.status === st));
+      const agentsHere = byUrgency(list.filter((a) => a.status === st));
+      // a stuck helper needs you as much as a stuck agent does
+      const group = st === "blocked" ? [...agentsHere, ...everyone.filter((a) => a.helper && a.status === "blocked")] : agentsHere;
       if (!group.length) continue;
-      ordered.push(...group);
+      ordered.push(...agentsHere);
       sections.push(
         v_flex()
           .gap(1)
@@ -217,8 +274,25 @@ export default class People {
               .child(div().text_color(t.dim).font_weight(600).child(`${group.length}`)),
           )
           .children(
-            group.map((a) =>
-              this.row(t, {
+            group.flatMap((a) => {
+              if (a.helper) {
+                return [
+                  this.row(t, {
+                    id: `pp-${a.address}`,
+                    look: agentLooks(a),
+                    name: `↳ ${a.name}`,
+                    sub: `needs you · helping ${leadName(a)}`,
+                    subColor: t.blocked,
+                    dot: STATUS.blocked,
+                    pulse: true,
+                    active: false,
+                    onClick: () => locate(a),
+                    actions: [{ id: "loc", icon: "locate", tip: "Locate · walk there", fn: () => locate(a) }],
+                  }),
+                ];
+              }
+              const kids = kidsOf(a);
+              const row = this.row(t, {
                 id: `pp-${a.address}`,
                 look: agentLooks(a),
                 name: a.program?.name ?? a.app ?? "Agent",
@@ -235,8 +309,9 @@ export default class People {
                   { id: "loc", icon: "locate", tip: "Locate · walk there", fn: () => locate(a) },
                   { id: "talk", icon: "message", tip: "Talk · put the keyboard in its terminal", fn: () => talkToAgent(a) },
                 ],
-              }),
-            ),
+              });
+              return kids.length ? [row, this.teamStrip(t, a, kids)] : [row];
+            }),
           ),
       );
     }
@@ -349,7 +424,7 @@ export default class People {
                     .min_w(0)
                     .gap(5)
                     .text_size(11.5)
-                    .child(div().flex_none().whitespace_nowrap().font_weight(600).text_color(it.to === "blocked" ? t.blocked : it.to === "done" ? t.done : it.to === "working" ? t.working : t.muted).child(verb(it.from, it.to)))
+                    .child(div().flex_none().whitespace_nowrap().font_weight(600).text_color(it.to === "blocked" ? t.blocked : it.to === "done" ? t.done : it.to === "working" ? t.working : t.muted).child(line(it)))
                     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${where || "somewhere in town"}`)),
                 ),
             );
